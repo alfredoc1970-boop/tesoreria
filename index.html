@@ -293,7 +293,7 @@ const icon=k=>svg(ICON[k]||ICON.altro);
 const ini=n=>String(n).trim().split(/\s+/).slice(0,2).map(w=>w.charAt(0)).join('').toUpperCase();
 
 /* ---------- archivio ---------- */
-let S=null,KEY=null,SALT=null,PINLEN=0,ITER=250000;
+let S=null,KEY=null,SALT=null,PINLEN=0,ITER=600000;
 const K_PLAIN='tesoreria.v1',K_ENC='tesoreria.enc.v1';
 const ls={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v);return true}catch(e){return false}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
 let STORE_OK=ls.set('tesoreria.t','1');ls.del('tesoreria.t');
@@ -364,6 +364,9 @@ const b64=u=>{let s='';for(let i=0;i<u.length;i++)s+=String.fromCharCode(u[i]);r
 const ub64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 async function derive(pin,salt,it){const b=await crypto.subtle.importKey('raw',new TextEncoder().encode(pin),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:it||ITER,hash:'SHA-256'},b,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
 async function seal(json,k,sa,len){const iv=crypto.getRandomValues(new Uint8Array(12));const ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},k,new TextEncoder().encode(json)));return{app:'tesoreria',v:1,enc:'AES-GCM 256 / PBKDF2-SHA256',it:ITER,len,salt:b64(sa),iv:b64(iv),ct:b64(ct)}}
+/* il backup ha una parola d'ordine sua (non il PIN) e non dice quanto è lunga */
+async function sealBackup(json,pw){const sa=crypto.getRandomValues(new Uint8Array(16)),k=await derive(pw,sa,ITER),o=await seal(json,k,sa,0);delete o.len;o.v=2;o.chiave='parola';o.creato=new Date().toISOString();return o}
+const goodPw=p=>typeof p==='string'&&p.length>=10&&/[^\d\s]/.test(p)&&/\d/.test(p);
 async function unseal(o,k){return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:ub64(o.iv)},k,ub64(o.ct)))}
 const readBlob=()=>{try{return JSON.parse(ls.get(K_ENC))}catch(e){return null}};
 let saveP=Promise.resolve();
@@ -531,7 +534,7 @@ function vPriv(){
   <label class="chk"><input type="checkbox" id="s-hide"${S.set.hide?' checked':''}> Nascondi gli importi all’apertura</label></section>
   <section class="card"><h2>Zona di reset</h2><div class="btns"><button class="btn" data-act="demo">Ricarica l’esempio</button><button class="btn bad" data-act="wipe">Cancella tutti i dati</button></div></section>
   </div><div class="stack">
-  <section class="card"><h2>Backup</h2><p class="mut" style="margin:0">${S.set.bk?'Ultimo backup: '+fDate(S.set.bk)+'.':'Nessun backup ancora.'} Se cambi telefono o cancelli i dati del browser, il backup è l’unico modo per riaverli.${enc?' Il backup è cifrato con il tuo PIN.':''}</p>
+  <section class="card"><h2>Backup</h2><p class="mut" style="margin:0">${S.set.bk?'Ultimo backup: '+fDate(S.set.bk)+'.':'Nessun backup ancora.'} Se cambi telefono o cancelli i dati del browser, il backup è l’unico modo per riaverli.${CRY?' Il backup è cifrato con una parola d’ordine che scegli ogni volta.':''}</p>
   <div class="btns" style="margin-top:12px">${IN_FRAME?'':'<button class="btn pri" data-act="bkdl">Scarica il backup</button>'}<button class="btn${IN_FRAME?' pri':''}" data-act="bkcp">Copia il backup</button></div>
   ${IN_FRAME?'<p class="hint">In questa anteprima i download sono bloccati: copia il backup e conservalo in una nota sicura. Dall’app installata lo scarichi come file.</p>':''}
   <details style="margin-top:8px"><summary>Ripristina da un backup</summary><div class="frm"><label><span>Scegli il file</span><input type="file" id="r-file" accept=".json,application/json,text/plain"></label><label><span>…oppure incolla il testo</span><textarea id="r-txt" rows="3"></textarea></label><div class="acts"><button class="btn" data-act="restore">Ripristina</button></div></div></details></section>
@@ -565,6 +568,7 @@ function render(){
 function openSheet(h){closeSheet();const ov=document.createElement('div');ov.className='ov';ov.id='ov';ov.innerHTML=`<div class="sheet" role="dialog" aria-modal="true">${h}</div>`;ov.addEventListener('click',e=>{if(e.target===ov)closeSheet()});document.body.appendChild(ov)}
 function closeSheet(){const o=$('#ov');if(o)o.remove()}
 function ask(t,x,ok,bad){return new Promise(r=>{const ov=document.createElement('div');ov.className='ov dov';ov.innerHTML=`<div class="dlg" role="alertdialog" aria-modal="true"><h2>${t}</h2><p class="mut">${x}</p><div class="acts"><button class="btn" data-r="0">Annulla</button><button class="btn ${bad?'bad':'pri'}" data-r="1">${ok}</button></div></div>`;ov.addEventListener('click',e=>{const b=e.target.closest('[data-r]');if(b||e.target===ov){e.stopPropagation();ov.remove();r(!!b&&b.dataset.r==='1')}});document.body.appendChild(ov);ov.querySelector('[data-r="1"]').focus()})}
+function askPw(t,x,twice){return new Promise(r=>{const ov=document.createElement('div');ov.className='ov dov';ov.innerHTML=`<form class="dlg"><h2>${esc(t)}</h2><p class="mut">${esc(x)}</p><input type="password" id="pw-1" autocomplete="new-password" aria-label="Parola d’ordine" maxlength="128">${twice?'<input type="password" id="pw-2" autocomplete="new-password" aria-label="Ripeti la parola d’ordine" placeholder="Ripeti" maxlength="128" style="margin-top:8px">':''}<p class="err" role="alert"></p><div class="acts"><button type="button" class="btn" data-r="0">Annulla</button><button class="btn pri">Conferma</button></div></form>`;const f=ov.querySelector('form'),e1=f.querySelector('.err');f.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();const v=f.querySelector('#pw-1').value;if(twice){if(!goodPw(v)){e1.textContent='Almeno 10 caratteri, con almeno una lettera e un numero';return}if(v!==f.querySelector('#pw-2').value){e1.textContent='Le due parole d’ordine non coincidono';return}}ov.remove();r(v)});ov.addEventListener('click',e=>{if(e.target.closest('[data-r]')||e.target===ov){e.stopPropagation();ov.remove();r(null)}});document.body.appendChild(ov);f.querySelector('input').focus()})}
 function askPin(t,x){return new Promise(r=>{const ov=document.createElement('div');ov.className='ov dov';ov.innerHTML=`<form class="dlg"><h2>${t}</h2><p class="mut">${x}</p><input type="password" inputmode="numeric" maxlength="8" autocomplete="off" aria-label="PIN"><div class="acts"><button type="button" class="btn" data-r="0">Annulla</button><button class="btn pri">Conferma</button></div></form>`;const f=ov.querySelector('form');f.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();const v=f.querySelector('input').value;ov.remove();r(v)});ov.addEventListener('click',e=>{if(e.target.closest('[data-r]')||e.target===ov){e.stopPropagation();ov.remove();r(null)}});document.body.appendChild(ov);f.querySelector('input').focus()})}
 let tT;function toast(m,undo){const t=$('#toast');t.innerHTML=`<span>${esc(m)}</span>${undo?'<button type="button">Annulla</button>':''}`;t.hidden=false;if(undo)t.querySelector('button').onclick=()=>{undo();t.hidden=true};clearTimeout(tT);tT=setTimeout(()=>{t.hidden=true},undo?6000:2800)}
 
@@ -671,7 +675,7 @@ async function padKey(k){
 }
 async function tryPin(){
   LK.busy=true;$('#lk-m').textContent='Verifico…';const b=readBlob();
-  try{const salt=ub64(b.salt),k=await derive(LK.buf,salt,b.it),s=fix(JSON.parse(await unseal(b,k)));if(!s)throw 0;S=s;KEY=k;SALT=salt;PINLEN=b.len;LK.tries=0;$('#lock').hidden=true;HIDE=!!S.set.hide;lastAct=Date.now();curV='';render()}
+  try{const salt=ub64(b.salt),k=await derive(LK.buf,salt,b.it),s=fix(JSON.parse(await unseal(b,k)));if(!s)throw 0;const up=!(b.it>=ITER),ns=up?crypto.getRandomValues(new Uint8Array(16)):salt,nk=up?await derive(LK.buf,ns,ITER):k;S=s;KEY=nk;SALT=ns;PINLEN=b.len;LK.tries=0;if(up)save();$('#lock').hidden=true;HIDE=!!S.set.hide;lastAct=Date.now();curV='';render()}
   catch(e){LK.tries++;const p=$('.lk');p.classList.remove('shake');void p.offsetWidth;p.classList.add('shake');if(LK.tries>=5){LK.tries=0;LK.until=Date.now()+30000;$('#lk-m').textContent='Troppi tentativi: aspetta 30 secondi';setTimeout(()=>{if(!S)$('#lk-m').textContent='Inserisci il PIN'},30000)}else $('#lk-m').textContent='PIN non corretto'}
   LK.buf='';dots();LK.busy=false;
 }
@@ -679,7 +683,7 @@ async function checkPin(p){const b=readBlob();if(!b)return true;try{await unseal
 function openPin(mode){
   if(!CRY)return toast('Il PIN richiede un indirizzo https');
   openSheet(`<form id="fp" class="frm" data-m="${mode}"><div class="sh-h"><h2>${{set:'Proteggi con un PIN',change:'Cambia il PIN',off:'Togli il PIN'}[mode]}</h2><button type="button" class="x" data-act="close" aria-label="Chiudi">×</button></div>
-  ${mode==='set'?'<p class="hint" style="margin:0">Da 4 a 8 cifre. I dati vengono cifrati su questo dispositivo con una chiave che nasce dal PIN. Se lo dimentichi, i dati si recuperano solo da un backup.</p>':''}
+  ${mode==='set'?'<p class="hint" style="margin:0">Da 6 a 8 cifre. I dati vengono cifrati su questo dispositivo con una chiave che nasce dal PIN. Se lo dimentichi, i dati si recuperano solo da un backup.</p>':''}
   ${mode!=='set'?'<label><span>PIN attuale</span><input id="p-0" type="password" inputmode="numeric" maxlength="8" autocomplete="current-password"></label>':''}
   ${mode!=='off'?'<div class="g2"><label><span>Nuovo PIN</span><input id="p-1" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label><label><span>Ripeti il PIN</span><input id="p-2" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label></div>':''}
   <p class="err" id="p-err" role="alert"></p><div class="acts"><button class="btn pri">${mode==='off'?'Togli il PIN':'Salva il PIN'}</button></div></form>`);
@@ -692,9 +696,9 @@ async function savePin(){
     if(mode!=='set'&&!await checkPin($('#p-0').value))return err('Il PIN attuale non è corretto');
     if(mode==='off'){KEY=null;SALT=null;PINLEN=0;save();closeSheet();render();return toast('PIN tolto: i dati non sono più cifrati')}
     const p1=$('#p-1').value,p2=$('#p-2').value;
-    if(!/^\d{4,8}$/.test(p1))return err('Il PIN deve avere da 4 a 8 cifre');
+    if(!/^\d{6,8}$/.test(p1))return err('Il PIN deve avere da 6 a 8 cifre');
     if(p1!==p2)return err('I due PIN non coincidono');
-    SALT=crypto.getRandomValues(new Uint8Array(16));ITER=250000;KEY=await derive(p1,SALT,ITER);PINLEN=p1.length;save();await saveP;closeSheet();render();toast(mode==='set'?'PIN attivo: i dati ora sono cifrati':'PIN cambiato');
+    SALT=crypto.getRandomValues(new Uint8Array(16));KEY=await derive(p1,SALT,ITER);PINLEN=p1.length;save();await saveP;closeSheet();render();toast(mode==='set'?'PIN attivo: i dati ora sono cifrati':'PIN cambiato');
   }finally{if(document.contains(btn))btn.disabled=false}
 }
 let lastAct=Date.now(),hidAt=0;
@@ -707,7 +711,11 @@ async function forgot(){if(!await ask('Hai dimenticato il PIN?','Senza PIN i dat
 function scarica(name,text,type){try{const u=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);return true}catch(e){return false}}
 async function copia(text,what){try{await navigator.clipboard.writeText(text);toast(what+' copiato negli appunti')}catch(e){openSheet(`<div class="sh-h"><h2>Copia a mano</h2><button class="x" data-act="close" aria-label="Chiudi">×</button></div><p class="hint" style="margin-top:0">Il browser non permette di copiare da solo: tieni premuto nel riquadro, scegli «Seleziona tutto» e copia.</p><textarea id="cp-t" rows="9" readonly>${esc(text)}</textarea>`);const t=$('#cp-t');t.focus();t.select()}}
 async function backup(mode){
-  const txt=KEY?JSON.stringify(await seal(JSON.stringify(S),KEY,SALT,PINLEN)):JSON.stringify({app:'tesoreria',v:1,creato:new Date().toISOString(),data:S});
+  let txt;
+  if(CRY){
+    const pw=await askPw('Parola d’ordine del backup','Il file sarà cifrato con questa parola d’ordine, diversa dal PIN: almeno 10 caratteri, con lettere e numeri. Scrivila in un posto sicuro: senza, il backup non si apre.',true);if(pw===null)return;
+    txt=JSON.stringify(await sealBackup(JSON.stringify(S),pw));
+  }else txt=JSON.stringify({app:'tesoreria',v:1,creato:new Date().toISOString(),data:S});
   if(mode==='dl'){if(!scarica('tesoreria-backup-'+today()+'.json',txt,'application/json'))return toast('Download non riuscito: usa Copia')}else await copia(txt,'Backup');
   S.set.bk=Date.now();commit();if(mode==='dl')toast('Backup scaricato');
 }
@@ -723,8 +731,8 @@ async function restoreText(txt){
   let data;
   if(o&&o.ct){
     if(!CRY)return toast('Questo browser non può decifrare il backup');
-    const pin=await askPin('Backup protetto','Scrivi il PIN che era attivo quando hai fatto il backup.');if(pin===null)return;
-    try{data=JSON.parse(await unseal(o,await derive(pin,ub64(o.salt),o.it)))}catch(e){return toast('PIN errato o backup danneggiato')}
+    const pin=o.chiave==='parola'?await askPw('Backup protetto','Scrivi la parola d’ordine scelta quando hai fatto il backup.'):await askPin('Backup protetto','Scrivi il PIN che era attivo quando hai fatto il backup.');if(pin===null)return;
+    try{data=JSON.parse(await unseal(o,await derive(pin,ub64(o.salt),o.it)))}catch(e){return toast(o.chiave==='parola'?'Parola d’ordine errata o backup danneggiato':'PIN errato o backup danneggiato')}
   }else data=o&&o.data?o.data:o;
   data=fix(data);if(!data)return toast('Questo file non contiene dati di Tesoreria');
   if(!await ask('Ripristino il backup?',`Contiene ${data.acc.length} conti e ${data.mov.length} movimenti e sostituisce quelli che vedi adesso.`,'Ripristina',true))return;

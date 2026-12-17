@@ -1,6 +1,6 @@
 /* Tesoreria: tiene l'app in memoria sul telefono così si apre anche senza internet.
    Non tocca i tuoi dati: quelli restano nel browser e non passano di qui. */
-const CACHE = 'tesoreria-v1';
+const CACHE = 'tesoreria-v2';
 const FILES = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './icon-180.png'];
 
 self.addEventListener('install', e => {
